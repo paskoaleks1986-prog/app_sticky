@@ -3,6 +3,7 @@
 import re
 from dataclasses import dataclass
 
+LOG_LEVELS = ("critical", "error", "warning", "info", "debug", "trace")  # как у Uvicorn
 LABEL_RE = re.compile(r"^[A-Za-z0-9_-]{1,32}$")  # допустимое имя воркера
 
 
@@ -17,6 +18,9 @@ class StickyConfig:
     log_level: str = "info"
 
     def __post_init__(self) -> None:
+        object.__setattr__(self, "log_level", self.log_level.lower())  # frozen: обычное присваивание запрещено
+        if self.log_level not in LOG_LEVELS:
+            raise ValueError(f"log_level должен быть одним из {', '.join(LOG_LEVELS)}; получено {self.log_level!r}")
         module, sep, attr = self.app.partition(":")
         if not sep or not module or not attr or ":" in attr:
             raise ValueError(f'app должен быть вида "пакет.модуль:переменная", получено {self.app!r}')

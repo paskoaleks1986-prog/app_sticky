@@ -16,15 +16,14 @@ from collections.abc import Callable
 from .balancing import pick_worker
 from .config import LABEL_RE
 from .key import extract_key, is_request_line
+from .logs import get_logger
 
 MAX_PEEK = 2048  # больше первой строки запроса читать незачем
 PEEK_TIMEOUT = 5.0  # защита от slowloris
 REGISTER_TIMEOUT = 3.0
+logger = get_logger("router")
+
 MAX_PENDING = 1000  # соединений, ещё не переданных воркеру
-
-
-def log(msg: str) -> None:
-    print(f"[router] {msg}", flush=True)
 
 
 def peer_uid(sock: socket.socket) -> int | None:
@@ -87,7 +86,7 @@ class Router:
                 try:
                     ctl, _ = await loop.sock_accept(srv)
                 except OSError as e:
-                    log(f"control accept failed: {e}")
+                    logger.warning("не удалось принять воркер на служебном канале: %s", e)
                     await asyncio.sleep(0.1)
                     continue
                 self._spawn(self.register(ctl))
@@ -101,19 +100,19 @@ class Router:
         try:
             uid = peer_uid(ctl)
             if uid is not None and uid != os.getuid():
-                log(f"rejected worker: foreign uid {uid}")
+                logger.warning("воркер отклонён: чужой пользователь (uid %s)", uid)
                 return
             raw = await asyncio.wait_for(loop.sock_recv(ctl, 64), REGISTER_TIMEOUT)
             name = raw.decode("ascii", "replace").strip()
             if not LABEL_RE.match(name):
-                log("rejected worker: bad label")
+                logger.warning("воркер отклонён: недопустимый лейбл")
                 return
             if name in self.workers:
-                log(f"rejected worker: label {name} already taken")
+                logger.warning("воркер отклонён: лейбл %s уже занят", name)
                 return
             label = name
             self.workers[label] = ctl
-            log(f"worker registered: {label}")
+            logger.debug("воркер %s зарегистрирован", label)
             self._changed()
             # Воркер больше ничего не шлёт. Чтение вернётся, только когда он умрёт.
             await loop.sock_recv(ctl, 1)
@@ -121,12 +120,12 @@ class Router:
             shutting_down = True  # роутер останавливается: это не смерть воркера
             raise
         except (TimeoutError, OSError) as e:
-            log(f"worker channel error: {e!r}")
+            logger.warning("ошибка служебного канала воркера: %r", e)
         finally:
             if label is not None and self.workers.get(label) is ctl:
                 del self.workers[label]
                 if not shutting_down:
-                    log(f"worker gone: {label}")
+                    logger.debug("воркер %s пропал", label)
                     self._changed()
             ctl.close()
 
@@ -150,7 +149,7 @@ class Router:
             try:
                 conn, _ = await loop.sock_accept(listener)
             except OSError as e:  # например, кончились дескрипторы (EMFILE)
-                log(f"accept failed: {e}")
+                logger.warning("не удалось принять соединение: %s", e)
                 await asyncio.sleep(0.1)
                 continue
             if self.pending >= MAX_PENDING:  # не копим бесконечно недочитанные соединения
@@ -172,17 +171,19 @@ class Router:
             if not self.workers:
                 reply(conn, "503 Service Unavailable")
                 return
-            label = self.choose(extract_key(head))
+            key = extract_key(head)
+            label = self.choose(key)
+            logger.debug("ключ %s -> %s", key if key is not None else "(нет)", label)
             try:
                 socket.send_fds(self.workers[label], [b"x"], [conn.fileno()])
                 handed_over = True
             except BlockingIOError:  # воркер не успевает разбирать очередь
                 reply(conn, "503 Service Unavailable")
             except OSError as e:  # воркер умер между выбором и отправкой
-                log(f"send to {label} failed: {e}")
+                logger.warning("не удалось передать соединение воркеру %s: %s", label, e)
                 reply(conn, "503 Service Unavailable")
         except OSError as e:
-            log(f"dispatch error: {e}")
+            logger.warning("ошибка при обработке соединения: %s", e)
         finally:
             self.pending -= 1
             if not handed_over:

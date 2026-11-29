@@ -15,6 +15,9 @@ from typing import Any
 import uvicorn
 
 from .config import StickyConfig
+from .logs import get_logger, setup_logging
+
+logger = get_logger("worker")
 
 STARTUP_FAILURE = 3  # тот же код выхода, что у Uvicorn при неудачном старте
 
@@ -112,7 +115,7 @@ class StickyServer(uvicorn.Server):
     def _adopted(self, task: asyncio.Task) -> None:
         self._adopting.discard(task)
         if not task.cancelled() and task.exception() is not None:
-            print(f"[{self._label}] не удалось принять соединение: {task.exception()!r}", flush=True)
+            logger.error("%s: не удалось принять соединение: %r", self._label, task.exception())
 
     def _close_control(self) -> None:
         if self._control is not None:
@@ -131,6 +134,7 @@ def worker_main(config: StickyConfig, index: int, control_path: str) -> None:
     if cwd not in sys.path:
         sys.path.insert(0, cwd)  # приложение ищется от текущей папки, как у Uvicorn
 
+    setup_logging(config.log_level)  # новый процесс: логи настраиваем заново
     info = WorkerInfo(label=config.label_for(index), index=index, total=config.workers)
     _set_current(info)  # до импорта приложения: оно может спросить current_worker()
 

@@ -26,21 +26,15 @@ def get(port: int, path: str) -> dict:
 
 def start(app: str, port: int) -> subprocess.Popen:
     code = (
-        "from uvicorn_sticky import StickyConfig, run; "
-        f"run(StickyConfig(app={app!r}, port={port}, log_level='warning'))"
+        f"from uvicorn_sticky import StickyConfig, run; run(StickyConfig(app={app!r}, port={port}, log_level='info'))"
     )
     return subprocess.Popen(
-        [sys.executable, "-c", code],
-        cwd=ROOT,
-        stdout=subprocess.PIPE,
-        stderr=subprocess.STDOUT,
-        text=True,
+        [sys.executable, "-c", code], cwd=ROOT, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True
     )
 
 
 def wait_until_up(proc: subprocess.Popen, port: int, path: str) -> dict:
     """Ждём первого ответа до 5 секунд. Если процесс умер, показываем, что он напечатал."""
-    assert proc.stdout is not None
     for _ in range(50):
         if proc.poll() is not None:
             raise AssertionError(f"процесс завершился с кодом {proc.returncode}:\n{proc.stdout.read()}")

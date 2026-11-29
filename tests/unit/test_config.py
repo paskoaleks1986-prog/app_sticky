@@ -19,7 +19,7 @@ def test_label_for_uses_template():
 def test_config_is_immutable():
     c = StickyConfig(app="pkg.mod:app")
     with pytest.raises(AttributeError):
-        c.port = 9000 # type: ignore[misc]
+        c.port = 9000
 
 
 @pytest.mark.parametrize("app", ["", "nope", "pkg.mod:", ":app", "a:b:c", "examples:fastapi_ex:main:app"])
@@ -49,3 +49,14 @@ def test_label_without_index_rejected():
 def test_label_must_produce_valid_worker_name(label):
     with pytest.raises(ValueError, match="label"):
         StickyConfig(app="pkg.mod:app", label=label)
+
+
+@pytest.mark.parametrize("level", ["critical", "error", "warning", "info", "debug", "trace", "INFO"])
+def test_known_log_levels_accepted(level):
+    assert StickyConfig(app="pkg.mod:app", log_level=level).log_level == level.lower()
+
+
+@pytest.mark.parametrize("level", ["loud", "", "warn"])
+def test_unknown_log_level_rejected(level):
+    with pytest.raises(ValueError, match="log_level"):
+        StickyConfig(app="pkg.mod:app", log_level=level)

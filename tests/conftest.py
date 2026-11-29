@@ -1,6 +1,7 @@
 """Общие заготовки: запуск раннера в отдельном процессе и чтение его вывода."""
 
 import json
+import re
 import signal
 import socket
 import subprocess
@@ -24,12 +25,12 @@ def free_port() -> int:
 class RunnerProc:
     """Раннер, запущенный как отдельный процесс. Вывод копится в self.lines."""
 
-    def __init__(self, app: str, workers: int, restart: bool = True) -> None:
+    def __init__(self, app: str, workers: int, restart: bool = True, log_level: str = "info") -> None:
         self.port = free_port()
         code = (
             "from uvicorn_sticky import StickyConfig, run; "
             f"run(StickyConfig(app={app!r}, workers={workers}, port={self.port}, "
-            f"restart={restart}, log_level='warning'))"
+            f"restart={restart}, log_level={log_level!r}))"
         )
         self.proc = subprocess.Popen(
             [sys.executable, "-u", "-c", code], cwd=ROOT, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True
@@ -67,12 +68,12 @@ class RunnerProc:
             return json.load(r)
 
     def worker_pids(self) -> dict[str, int]:
-        """Лейбл -> PID, из строк '[runner] воркер W0 запущен, pid 123'."""
+        """Лейбл -> PID, из строк '... [runner] воркер W0 запущен, pid 123'. Последняя строка по лейблу главная."""
         pids = {}
         for line in self.lines:
-            if line.startswith("[runner] воркер ") and "запущен, pid" in line:
-                parts = line.split()
-                pids[parts[2]] = int(parts[-1])
+            m = re.search(r"\[runner\] воркер (\S+) запущен, pid (\d+)", line)
+            if m:
+                pids[m.group(1)] = int(m.group(2))
         return pids
 
     def stop(self) -> int:
@@ -91,8 +92,13 @@ class RunnerProc:
 def start_runner():
     started: list[RunnerProc] = []
 
-    def _start(workers: int, app: str = "examples.fastapi_ex.main:app", restart: bool = True) -> RunnerProc:
-        r = RunnerProc(app, workers, restart)
+    def _start(
+        workers: int,
+        app: str = "examples.fastapi_ex.main:app",
+        restart: bool = True,
+        log_level: str = "info",
+    ) -> RunnerProc:
+        r = RunnerProc(app, workers, restart, log_level)
         started.append(r)
         return r
 
