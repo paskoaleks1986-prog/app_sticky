@@ -15,8 +15,9 @@ class StickyConfig:
     port: int = 8000
     label: str = "W{index}"  # шаблон имени воркера: W0, W1, ...
     restart: bool = True  # поднимать ли воркер заново, если он упал
-    log_level: str = "info"
+    log_level: str = Literal["info"]
     cpu_limit: float | None = 90.0  # процент загрузки, выше которого воркер считается перегруженным; None — не следить
+    max_connections: int | None = None  # предел открытых соединений на ОДИН воркер; сверх него клиент получает 503
     cpu_limit_seconds: float = 10.0  # сколько секунд подряд он должен быть перегружен, чтобы в лог ушло предупреждение
 
     def __post_init__(self) -> None:
@@ -30,6 +31,9 @@ class StickyConfig:
             raise ValueError(f"workers должен быть не меньше 1, получено {self.workers}")
         if not 1 <= self.port <= 65535:
             raise ValueError(f"port должен быть от 1 до 65535, получено {self.port}")
+        if self.max_connections is not None and self.max_connections < 1:
+            raise ValueError(f"max_connections должен быть не меньше 1 или None, получено {self.max_connections}")
+
         if self.cpu_limit is not None and self.cpu_limit <= 0:
            raise ValueError(f"cpu_limit должен быть больше 0 или None, получено {self.cpu_limit}")
         if self.cpu_limit_seconds <= 0:

@@ -75,3 +75,12 @@ def test_cpu_limit_can_be_switched_off():
 def test_cpu_limit_must_be_positive(field, value):
     with pytest.raises(ValueError, match=field):
         StickyConfig(app="a.b:app", **{field: value})
+        
+def test_max_connections_is_off_by_default():
+    assert StickyConfig(app="a.b:app").max_connections is None
+
+
+@pytest.mark.parametrize("value", [0, -1])
+def test_max_connections_must_be_positive(value):
+    with pytest.raises(ValueError, match="max_connections"):
+        StickyConfig(app="a.b:app", max_connections=value)

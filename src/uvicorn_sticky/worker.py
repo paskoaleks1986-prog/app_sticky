@@ -7,6 +7,7 @@
 
 import asyncio
 import os
+import time
 import socket
 import sys
 from dataclasses import dataclass
@@ -16,6 +17,7 @@ import uvicorn
 
 from .config import StickyConfig
 from .logs import get_logger, setup_logging
+from .router import discard_unread, reply
 
 logger = get_logger("worker")
 
@@ -53,12 +55,14 @@ def register(control_path: str, label: str) -> socket.socket:
 class StickyServer(uvicorn.Server):
     """Сервер Uvicorn, который получает соединения от роутера вместо собственного порта."""
 
-    def __init__(self, config: uvicorn.Config, control_path: str, label: str) -> None:
+    def __init__(
+        self, config: uvicorn.Config, control_path: str, label: str, max_connections: int | None = None
+    ) -> None:
         super().__init__(config)
         self._control_path = control_path
         self._label = label
-        self._control: socket.socket | None = None
-        self._adopting: set[asyncio.Task] = set()
+        self._max_connections = max_connections
+        self._refused_at = 0.0  # когда последний раз писали в лог об отказах
 
     async def startup(self, sockets: list[socket.socket] | None = None) -> None:
         """Замена штатного старта: поднимаем приложение, но порт не открываем."""
@@ -107,10 +111,30 @@ class StickyServer(uvicorn.Server):
         """Отдать полученное соединение Uvicorn, как будто он принял его сам."""
         conn = socket.socket(fileno=fd)
         conn.setblocking(False)
+        if self._is_full():
+            self._refuse(conn)
+            return
         loop = asyncio.get_running_loop()
         task = loop.create_task(loop.connect_accepted_socket(self._create_protocol, sock=conn))
         self._adopting.add(task)
         task.add_done_callback(self._adopted)
+    def _is_full(self) -> bool:
+        """Достигнут ли предел соединений. Считаем открытые и те, что прямо сейчас принимаются."""
+        if self._max_connections is None:
+            return False
+        return len(self.server_state.connections) + len(self._adopting) >= self._max_connections
+
+    def _refuse(self, conn: socket.socket) -> None:
+        """Мест нет: отвечаем 503 сами, до приложения соединение не доходит."""
+        reply(conn, "503 Service Unavailable")
+        discard_unread(conn)
+        conn.close()
+        now = time.monotonic()
+        if now - self._refused_at >= 1.0:  # под нагрузкой отказов тысячи: в лог — раз в секунду
+            self._refused_at = now
+            logger.warning(
+                "воркер %s: достигнут предел %s соединений, новые получают 503", self._label, self._max_connections
+            )
 
     def _adopted(self, task: asyncio.Task) -> None:
         self._adopting.discard(task)
@@ -138,5 +162,7 @@ def worker_main(config: StickyConfig, index: int, control_path: str) -> None:
     info = WorkerInfo(label=config.label_for(index), index=index, total=config.workers)
     _set_current(info)  # до импорта приложения: оно может спросить current_worker()
 
-    server = StickyServer(uvicorn.Config(config.app, log_level=config.log_level), control_path, info.label)
+    server = StickyServer(
+        uvicorn.Config(config.app, log_level=config.log_level), control_path, info.label, config.max_connections
+    )
     server.run()  # блокирует, пока воркер не остановят
