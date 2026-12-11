@@ -11,6 +11,7 @@ import contextlib
 import os
 import socket
 import struct
+import time
 from collections.abc import Callable
 
 from .balancing import pick_worker
@@ -23,7 +24,10 @@ PEEK_TIMEOUT = 5.0  # защита от slowloris
 REGISTER_TIMEOUT = 3.0
 logger = get_logger("router")
 
-MAX_PENDING = 1000  # соединений, ещё не переданных воркеру
+MAX_PENDING = 500  # соединений «в работе»: приняты, но ещё не переданы воркеру
+HANDOVER_TIMEOUT = 2.0  # сколько ждём воркер, который не успевает забирать соединения
+HANDOVER_RETRY = 0.005
+WARN_EVERY = 1.0  # одно и то же предупреждение — не чаще раза в секунду
 
 
 def peer_uid(sock: socket.socket) -> int | None:
@@ -46,12 +50,16 @@ class Router:
         control_path: str,
         on_change: Callable[[list[str]], None] | None = None,
         peek_timeout: float = PEEK_TIMEOUT,
+        max_pending: int = MAX_PENDING,
+        handover_timeout: float = HANDOVER_TIMEOUT,
     ) -> None:
         self.control_path = control_path
         self.on_change = on_change  # вызывается при появлении и пропаже воркера
         self.peek_timeout = peek_timeout
         self.workers: dict[str, socket.socket] = {}  # label -> control socket
-        self.pending = 0
+        self.handover_timeout = handover_timeout
+        self._slots = asyncio.Semaphore(max_pending)  # места для соединений «в работе»
+        self._warned: dict[str, float] = {}
         self.ready = asyncio.Event()  # служебный сокет открыт, воркеры могут подключаться
         self._round_robin = 0
         self._tasks: set[asyncio.Task] = set()
@@ -62,6 +70,13 @@ class Router:
     def _changed(self) -> None:
         if self.on_change is not None:
             self.on_change(self.labels())
+
+    def _warn(self, text: str) -> None:
+        """Предупреждение о перегрузе. Под нагрузкой оно повторялось бы тысячи раз, поэтому — раз в секунду."""
+        now = time.monotonic()
+        if now - self._warned.get(text, -WARN_EVERY) >= WARN_EVERY:
+            self._warned[text] = now
+            logger.warning(text)
 
     def _spawn(self, coro) -> None:
         task = asyncio.create_task(coro)
@@ -146,16 +161,18 @@ class Router:
         listener.setblocking(False)
         loop = asyncio.get_running_loop()
         while True:
+            # Нет свободного места — не принимаем: новые соединения ждут в очереди ядра,
+            # и клиент видит небольшую задержку, а не обрыв.
+            if self._slots.locked():
+                self._warn("достигнут лимит соединений в работе, новые ждут в очереди")
+            await self._slots.acquire()
             try:
                 conn, _ = await loop.sock_accept(listener)
             except OSError as e:  # например, кончились дескрипторы (EMFILE)
+                self._slots.release()
                 logger.warning("не удалось принять соединение: %s", e)
                 await asyncio.sleep(0.1)
                 continue
-            if self.pending >= MAX_PENDING:  # не копим бесконечно недочитанные соединения
-                conn.close()
-                continue
-            self.pending += 1
             self._spawn(self.dispatch(conn))
 
     async def dispatch(self, conn: socket.socket) -> None:
@@ -175,9 +192,10 @@ class Router:
             label = self.choose(key)
             logger.debug("ключ %s -> %s", key if key is not None else "(нет)", label)
             try:
-                socket.send_fds(self.workers[label], [b"x"], [conn.fileno()])
+                await self.hand_over(label, conn)
                 handed_over = True
-            except BlockingIOError:  # воркер не успевает разбирать очередь
+            except BlockingIOError:  # воркер так и не освободился
+                self._warn(f"воркер {label} не успевает принимать соединения, клиенты получают 503")
                 reply(conn, "503 Service Unavailable")
             except OSError as e:  # воркер умер между выбором и отправкой
                 logger.warning("не удалось передать соединение воркеру %s: %s", label, e)
@@ -185,10 +203,27 @@ class Router:
         except OSError as e:
             logger.warning("ошибка при обработке соединения: %s", e)
         finally:
-            self.pending -= 1
+            self._slots.release()
             if not handed_over:
                 discard_unread(conn)
             conn.close()  # после передачи закрываем только СВОЮ копию; у воркера своя
+
+    async def hand_over(self, label: str, conn: socket.socket) -> None:
+        """
+        Передать соединение воркеру. Если воркер занят и буфер служебного канала полон,
+        это вопрос миллисекунд: пробуем снова, пока не выйдет время.
+        """
+        deadline = time.monotonic() + self.handover_timeout
+        while True:
+            try:
+                socket.send_fds(self.workers[label], [b"x"], [conn.fileno()])
+                return
+            except BlockingIOError:
+                if time.monotonic() >= deadline:
+                    raise
+            except KeyError:  # воркер умер, пока мы ждали
+                raise OSError("воркер пропал") from None
+            await asyncio.sleep(HANDOVER_RETRY)
 
 
 def discard_unread(conn: socket.socket) -> None:

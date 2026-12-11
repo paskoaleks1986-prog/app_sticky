@@ -1,0 +1,13 @@
+# Только Redis для стенда «Uvicorn + Redis Pub/Sub».
+# Серверы и генератор нагрузки работают на хосте: Docker добавил бы свою сетевую прослойку в замер.
+# network_mode: host — чтобы и до Redis не было NAT (Linux).
+#
+#   docker compose -f bench/compose.yml up -d
+#   docker compose -f bench/compose.yml down
+services:
+  redis:
+    image: redis:7-alpine
+    network_mode: host
+    command: ["redis-server", "--save", "", "--appendonly", "no"]
+    # Закрепить Redis за одним ядром, чтобы он не мешал серверу и генератору (номер — под свой процессор):
+    cpuset: "14"

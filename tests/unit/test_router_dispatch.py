@@ -1,6 +1,8 @@
 """Роутер принимает клиента, выбирает воркер и передаёт ему соединение."""
 
 import asyncio
+import contextlib
+import logging
 import socket
 import tempfile
 
@@ -15,6 +17,7 @@ class FakeWorker:
         self.label = label
         self.ctl = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
         self.task: asyncio.Task | None = None
+        self.paused = False  # True — воркер «занят» и не забирает соединения
 
     async def start(self, control_path: str) -> None:
         self.ctl.connect(control_path)
@@ -32,6 +35,8 @@ class FakeWorker:
                 await ready
             finally:
                 loop.remove_reader(self.ctl.fileno())
+            while self.paused:  # noqa: ASYNC110
+                await asyncio.sleep(0.01)
             msg, fds, _, _ = socket.recv_fds(self.ctl, 1, 1)
             if not msg:
                 return
@@ -158,3 +163,89 @@ def test_dead_workers_keys_move_to_survivors():
         assert seen == {pick_worker(key, survivors)}
 
     with_router(scenario)
+
+
+# ---------- шквал подключений и занятый воркер ----------
+
+
+def ok(answer: bytes) -> bool:
+    return answer.startswith(b"HTTP/1.1 200")
+
+
+def shrink_buffer(router: Router, label: str) -> None:
+    """Сделать буфер служебного канала крошечным: тогда «воркер не успевает» наступает сразу."""
+    router.workers[label].setsockopt(socket.SOL_SOCKET, socket.SO_SNDBUF, 1)
+
+
+class Recorder(logging.Handler):
+    def __init__(self) -> None:
+        super().__init__()
+        self.lines: list[str] = []
+
+    def emit(self, record: logging.LogRecord) -> None:
+        self.lines.append(f"{record.levelname} {record.getMessage()}")
+
+
+@contextlib.contextmanager
+def record_log():
+    recorder = Recorder()
+    logger = logging.getLogger("uvicorn_sticky.router")
+    logger.addHandler(recorder)
+    try:
+        yield recorder
+    finally:
+        logger.removeHandler(recorder)
+
+
+def test_burst_over_the_limit_is_served_not_dropped():
+    """Соединений больше лимита «в работе»: лишние ждут своей очереди, а не закрываются."""
+
+    async def scenario(port, fakes, router):
+        answers = await asyncio.gather(*(ask(port, request(f"/ws/k{i}"), timeout=5) for i in range(40)))
+        assert all(ok(a) for a in answers)
+
+    with_router(scenario, max_pending=3)
+
+
+def test_busy_worker_is_waited_for():
+    """Воркер ненадолго перестал забирать соединения: роутер ждёт, а не отвечает 503."""
+
+    async def scenario(port, fakes, router):
+        shrink_buffer(router, "W0")
+        fakes["W0"].paused = True
+        asking = asyncio.gather(*(ask(port, request(f"/ws/k{i}"), timeout=5) for i in range(40)))
+        await asyncio.sleep(0.3)
+        fakes["W0"].paused = False
+        assert all(ok(a) for a in await asking)
+
+    with_router(scenario, workers=("W0",))
+
+
+def test_stuck_worker_gets_503_after_timeout_and_one_warning():
+    """Воркер завис совсем: клиенты получают 503 по таймауту, а в лог идёт одно предупреждение, не сорок."""
+
+    async def scenario(port, fakes, router):
+        shrink_buffer(router, "W0")
+        fakes["W0"].paused = True
+        with record_log() as log:
+            answers = await asyncio.gather(
+                *(ask(port, request(f"/ws/k{i}"), timeout=1) for i in range(40)), return_exceptions=True
+            )
+        refused = [a for a in answers if isinstance(a, bytes) and a.startswith(b"HTTP/1.1 503")]
+        waiting = [a for a in answers if isinstance(a, TimeoutError)]  # успели попасть в буфер и ждут воркер
+        assert refused
+        assert len(refused) + len(waiting) == len(answers)
+        warnings = [line for line in log.lines if line.startswith("WARNING") and "не успевает" in line]
+        assert len(warnings) == 1
+
+    with_router(scenario, workers=("W0",), handover_timeout=0.2)
+
+
+def test_limit_is_reported_once():
+    async def scenario(port, fakes, router):
+        with record_log() as log:
+            await asyncio.gather(*(ask(port, request(f"/ws/k{i}"), timeout=5) for i in range(40)))
+        warnings = [line for line in log.lines if line.startswith("WARNING") and "лимит" in line]
+        assert len(warnings) == 1
+
+    with_router(scenario, max_pending=3)
