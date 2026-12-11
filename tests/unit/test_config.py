@@ -60,3 +60,18 @@ def test_known_log_levels_accepted(level):
 def test_unknown_log_level_rejected(level):
     with pytest.raises(ValueError, match="log_level"):
         StickyConfig(app="pkg.mod:app", log_level=level)
+
+def test_cpu_limit_defaults():
+    config = StickyConfig(app="a.b:app")
+    assert config.cpu_limit == 90.0
+    assert config.cpu_limit_seconds == 10.0
+
+
+def test_cpu_limit_can_be_switched_off():
+    assert StickyConfig(app="a.b:app", cpu_limit=None).cpu_limit is None
+
+
+@pytest.mark.parametrize("field, value", [("cpu_limit", 0), ("cpu_limit", -5), ("cpu_limit_seconds", 0)])
+def test_cpu_limit_must_be_positive(field, value):
+    with pytest.raises(ValueError, match=field):
+        StickyConfig(app="a.b:app", **{field: value})

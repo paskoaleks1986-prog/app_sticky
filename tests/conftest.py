@@ -25,12 +25,12 @@ def free_port() -> int:
 class RunnerProc:
     """Раннер, запущенный как отдельный процесс. Вывод копится в self.lines."""
 
-    def __init__(self, app: str, workers: int, restart: bool = True, log_level: str = "info") -> None:
+    def __init__(self, app: str, workers: int, restart: bool = True, log_level: str = "info", **extra) -> None:
         self.port = free_port()
         code = (
             "from uvicorn_sticky import StickyConfig, run; "
             f"run(StickyConfig(app={app!r}, workers={workers}, port={self.port}, "
-            f"restart={restart}, log_level={log_level!r}))"
+            f"restart={restart}, log_level={log_level!r}, **{extra!r}))"  # extra: любые другие поля конфига
         )
         self.proc = subprocess.Popen(
             [sys.executable, "-u", "-c", code], cwd=ROOT, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True
@@ -97,8 +97,9 @@ def start_runner():
         app: str = "examples.fastapi_ex.main:app",
         restart: bool = True,
         log_level: str = "info",
+        **extra,
     ) -> RunnerProc:
-        r = RunnerProc(app, workers, restart, log_level)
+        r = RunnerProc(app, workers, restart, log_level, **extra)
         started.append(r)
         return r
 

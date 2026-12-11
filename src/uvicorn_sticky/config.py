@@ -16,6 +16,8 @@ class StickyConfig:
     label: str = "W{index}"  # шаблон имени воркера: W0, W1, ...
     restart: bool = True  # поднимать ли воркер заново, если он упал
     log_level: str = "info"
+    cpu_limit: float | None = 90.0  # процент загрузки, выше которого воркер считается перегруженным; None — не следить
+    cpu_limit_seconds: float = 10.0  # сколько секунд подряд он должен быть перегружен, чтобы в лог ушло предупреждение
 
     def __post_init__(self) -> None:
         object.__setattr__(self, "log_level", self.log_level.lower())  # frozen: обычное присваивание запрещено
@@ -28,6 +30,11 @@ class StickyConfig:
             raise ValueError(f"workers должен быть не меньше 1, получено {self.workers}")
         if not 1 <= self.port <= 65535:
             raise ValueError(f"port должен быть от 1 до 65535, получено {self.port}")
+        if self.cpu_limit is not None and self.cpu_limit <= 0:
+           raise ValueError(f"cpu_limit должен быть больше 0 или None, получено {self.cpu_limit}")
+        if self.cpu_limit_seconds <= 0:
+           raise ValueError(f"cpu_limit_seconds должен быть больше 0, получено {self.cpu_limit_seconds}")
+         
         if "{index}" not in self.label:
             raise ValueError(f'label должен содержать "{{index}}", получено {self.label!r}')
         if not LABEL_RE.match(self.label_for(self.workers - 1)):

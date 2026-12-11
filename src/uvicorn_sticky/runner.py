@@ -19,6 +19,7 @@ from .config import StickyConfig
 from .logs import get_logger, setup_logging
 from .router import Router
 from .worker import worker_main
+from .load import Meter, read_usage
 
 logger = get_logger("runner")
 
@@ -26,7 +27,7 @@ STOP_TIMEOUT = 10.0  # сколько ждём воркер после SIGTERM, 
 STARTUP_TIMEOUT = 60.0  # сколько ждём, пока все воркеры выйдут на связь
 MAX_RESTARTS = 5  # столько перезапусков одного воркера допускаем...
 RESTART_WINDOW = 60.0  # ...за это число секунд; больше — считаем, что он падает по кругу
-
+LOAD_EVERY = 1.0  # как часто смотрим загрузку воркеров, секунд
 
 @dataclass
 class Slot:
@@ -38,6 +39,7 @@ class Slot:
     was_ready: bool = False  # выходил ли воркер на этом месте на связь хотя бы раз
     given_up: bool = False  # больше не перезапускаем
     restarts: deque[float] = field(default_factory=deque)  # время последних перезапусков
+    meter: Meter | None = None  # счётчик загрузки; None, если слежение выключено
 
 
 def run(config: StickyConfig) -> None:
@@ -127,7 +129,28 @@ async def _supervise(config: StickyConfig) -> int:
             "воркер %s завершился (%s), перезапускаю (%s/%s)", slot.label, ended, len(slot.restarts), MAX_RESTARTS
         )
         slot.proc = spawn(slot.index)
-
+    def watch_load() -> None:
+        """Замерить загрузку каждого живого воркера. Только наблюдение: на маршрутизацию не влияет."""
+        seen = []
+        for slot in slots:
+            usage = read_usage(slot.proc.pid) if slot.meter and slot.proc.pid and slot.was_ready else None
+            if usage is None or slot.meter is None:
+                continue
+            cpu_seconds, memory_bytes = usage
+            percent, warn = slot.meter.feed(cpu_seconds, loop.time())
+            if percent is None:
+                continue
+            seen.append(f"{slot.label} {percent:.0f} %")
+            if warn:
+                logger.warning(
+                    "воркер %s загружен на %.0f %% уже %.0f с (память %.0f МБ)",
+                    slot.label,
+                    percent,
+                    config.cpu_limit_seconds,
+                    memory_bytes / 1024 / 1024,
+                )
+        if seen:
+            logger.debug("загрузка: %s", ", ".join(seen))
     router = Router(control_path=control_path, on_change=on_change)
     tasks = [asyncio.create_task(router.serve_control())]
     code = 0
@@ -135,13 +158,19 @@ async def _supervise(config: StickyConfig) -> int:
         await router.ready.wait()  # воркерам уже есть куда подключаться
         logger.info("запускаю %s на %s:%s, воркеров: %s", config.app, config.host, config.port, config.workers)
         for index in range(config.workers):
-            slots.append(Slot(index=index, label=config.label_for(index), proc=spawn(index)))
+            meter = Meter(config.cpu_limit, config.cpu_limit_seconds) if config.cpu_limit is not None else None
+            slots.append(Slot(index=index, label=config.label_for(index), proc=spawn(index), meter=meter))
+
 
         serving = False
         started = loop.time()
+        load_seen = started
         while not stop.is_set():
             for slot in slots:
                 look_after(slot)
+            if loop.time() - load_seen >= LOAD_EVERY:
+                load_seen = loop.time()
+                watch_load()
             if all(slot.given_up for slot in slots):
                 logger.error("все воркеры завершились")
                 code = 1
