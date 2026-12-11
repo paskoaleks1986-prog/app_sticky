@@ -18,6 +18,7 @@ import uvicorn
 from .config import StickyConfig
 from .logs import get_logger, setup_logging
 from .router import discard_unread, reply
+from .placement import Place, _setup, write_load
 
 logger = get_logger("worker")
 
@@ -89,7 +90,13 @@ class StickyServer(uvicorn.Server):
         self._control.setblocking(False)
         asyncio.get_running_loop().add_reader(self._control.fileno(), self._on_control_readable)
         self.started = True
-
+        
+    async def on_tick(self, counter: int) -> bool:
+        """Uvicorn вызывает это десять раз в секунду. Раз в секунду сообщаем свою занятость."""
+        if counter % 10 == 0:
+            write_load(os.path.dirname(self._control_path), self._label, len(self.server_state.connections))
+        return await super().on_tick(counter)
+    
     def _on_control_readable(self) -> None:
         """Роутер что-то прислал: забираем все пришедшие соединения."""
         assert self._control is not None
@@ -164,5 +171,14 @@ def worker_main(config: StickyConfig, index: int, control_path: str) -> None:
 
     server = StickyServer(
         uvicorn.Config(config.app, log_level=config.log_level), control_path, info.label, config.max_connections
+    )
+    _setup(
+        Place(
+            labels=[config.label_for(i) for i in range(config.workers)],
+            run_dir=os.path.dirname(control_path),
+            label=info.label,
+            connections=lambda: len(server.server_state.connections),
+            limit=config.max_connections,
+        )
     )
     server.run()  # блокирует, пока воркер не остановят
