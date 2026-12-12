@@ -61,6 +61,7 @@ def test_unknown_log_level_rejected(level):
     with pytest.raises(ValueError, match="log_level"):
         StickyConfig(app="pkg.mod:app", log_level=level)
 
+
 def test_cpu_limit_defaults():
     config = StickyConfig(app="a.b:app")
     assert config.cpu_limit == 90.0
@@ -75,7 +76,8 @@ def test_cpu_limit_can_be_switched_off():
 def test_cpu_limit_must_be_positive(field, value):
     with pytest.raises(ValueError, match=field):
         StickyConfig(app="a.b:app", **{field: value})
-        
+
+
 def test_max_connections_is_off_by_default():
     assert StickyConfig(app="a.b:app").max_connections is None
 
@@ -84,3 +86,18 @@ def test_max_connections_is_off_by_default():
 def test_max_connections_must_be_positive(value):
     with pytest.raises(ValueError, match="max_connections"):
         StickyConfig(app="a.b:app", max_connections=value)
+
+
+def test_prefix_default():
+    assert StickyConfig(app="a.b:app").prefix == "/wr/"
+
+
+@pytest.mark.parametrize("prefix", ["/rooms/", "/api/v1/game/", "/", "/a.b-c_d/"])
+def test_prefix_accepts_paths(prefix):
+    assert StickyConfig(app="a.b:app", prefix=prefix).prefix == prefix
+
+
+@pytest.mark.parametrize("prefix", ["rooms/", "/rooms", "", "/my rooms/", "/rooms//", "/комнаты/"])
+def test_prefix_must_be_a_path_with_slashes_on_both_ends(prefix):
+    with pytest.raises(ValueError, match="prefix"):
+        StickyConfig(app="a.b:app", prefix=prefix)

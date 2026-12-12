@@ -7,9 +7,9 @@
 
 import asyncio
 import os
-import time
 import socket
 import sys
+import time
 from dataclasses import dataclass
 from typing import Any
 
@@ -17,8 +17,8 @@ import uvicorn
 
 from .config import StickyConfig
 from .logs import get_logger, setup_logging
-from .router import discard_unread, reply
 from .placement import Place, _setup, write_load
+from .router import discard_unread, reply
 
 logger = get_logger("worker")
 
@@ -64,6 +64,8 @@ class StickyServer(uvicorn.Server):
         self._label = label
         self._max_connections = max_connections
         self._refused_at = 0.0  # когда последний раз писали в лог об отказах
+        self._control: socket.socket | None = None
+        self._adopting: set[asyncio.Task[Any]] = set()
 
     async def startup(self, sockets: list[socket.socket] | None = None) -> None:
         """Замена штатного старта: поднимаем приложение, но порт не открываем."""
@@ -76,11 +78,12 @@ class StickyServer(uvicorn.Server):
         def create_protocol() -> asyncio.Protocol:
             # Тот же объект-обработчик, который Uvicorn создаёт на каждое своё соединение.
             factory: Any = config.http_protocol_class
-            return factory(
+            protocol: asyncio.Protocol = factory(
                 config=config,
                 server_state=self.server_state,
                 app_state=self.lifespan.state,
             )
+            return protocol
 
         self._create_protocol = create_protocol
         self.servers = []  # слушающих сокетов у воркера нет
@@ -90,13 +93,13 @@ class StickyServer(uvicorn.Server):
         self._control.setblocking(False)
         asyncio.get_running_loop().add_reader(self._control.fileno(), self._on_control_readable)
         self.started = True
-        
+
     async def on_tick(self, counter: int) -> bool:
         """Uvicorn вызывает это десять раз в секунду. Раз в секунду сообщаем свою занятость."""
         if counter % 10 == 0:
             write_load(os.path.dirname(self._control_path), self._label, len(self.server_state.connections))
         return await super().on_tick(counter)
-    
+
     def _on_control_readable(self) -> None:
         """Роутер что-то прислал: забираем все пришедшие соединения."""
         assert self._control is not None
@@ -125,6 +128,7 @@ class StickyServer(uvicorn.Server):
         task = loop.create_task(loop.connect_accepted_socket(self._create_protocol, sock=conn))
         self._adopting.add(task)
         task.add_done_callback(self._adopted)
+
     def _is_full(self) -> bool:
         """Достигнут ли предел соединений. Считаем открытые и те, что прямо сейчас принимаются."""
         if self._max_connections is None:
@@ -143,7 +147,7 @@ class StickyServer(uvicorn.Server):
                 "воркер %s: достигнут предел %s соединений, новые получают 503", self._label, self._max_connections
             )
 
-    def _adopted(self, task: asyncio.Task) -> None:
+    def _adopted(self, task: asyncio.Task[Any]) -> None:
         self._adopting.discard(task)
         if not task.cancelled() and task.exception() is not None:
             logger.error("%s: не удалось принять соединение: %r", self._label, task.exception())

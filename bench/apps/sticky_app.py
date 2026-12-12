@@ -12,7 +12,7 @@ app = FastAPI()
 rooms: dict[str, set[WebSocket]] = {}
 
 
-@app.websocket("/ws/{room}")
+@app.websocket("/wr/{room}")
 async def ws(sock: WebSocket, room: str) -> None:
     await sock.accept()
     members = rooms.setdefault(room, set())

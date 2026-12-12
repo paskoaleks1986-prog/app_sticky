@@ -37,7 +37,7 @@ async def connect(path: str, label: str):
 async def is_closed_by_router(reader) -> bool:
     try:
         return await asyncio.wait_for(reader.read(1), 0.5) == b""
-    except TimeoutError:
+    except asyncio.TimeoutError:
         return False
 
 

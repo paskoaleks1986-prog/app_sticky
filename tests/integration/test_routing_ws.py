@@ -11,13 +11,13 @@ import websockets
 
 from uvicorn_sticky.balancing import pick_worker
 
-APP = "examples.fastapi_ex.main:app"
+APP = "tests.apps.demo:app"
 LABELS = ["W0", "W1", "W2"]
 
 
 async def join(port: int, room: str, name: str):
     """Подключиться к комнате и дождаться приветствия. Возвращает (соединение, приветствие)."""
-    ws = await websockets.connect(f"ws://127.0.0.1:{port}/ws/{room}?name={name}")
+    ws = await websockets.connect(f"ws://127.0.0.1:{port}/wr/{room}?name={name}")
     hello = json.loads(await asyncio.wait_for(ws.recv(), 3))
     assert hello["type"] == "hello"
     return ws, hello

@@ -23,7 +23,7 @@ TIMEOUT = 15.0
 
 async def one(i: int, failures: list[str]) -> bool:
     try:
-        async with websockets.connect(f"{URL}/ws/storm{i}", open_timeout=TIMEOUT) as sock:
+        async with websockets.connect(f"{URL}/wr/storm{i}", open_timeout=TIMEOUT) as sock:
             await asyncio.wait_for(sock.recv(), TIMEOUT)  # приложение отвечает "ready"
     except Exception as e:
         failures.append(type(e).__name__)

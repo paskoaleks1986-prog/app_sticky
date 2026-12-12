@@ -94,7 +94,7 @@ def start_runner():
 
     def _start(
         workers: int,
-        app: str = "examples.fastapi_ex.main:app",
+        app: str = "tests.apps.demo:app",
         restart: bool = True,
         log_level: str = "info",
         **extra,

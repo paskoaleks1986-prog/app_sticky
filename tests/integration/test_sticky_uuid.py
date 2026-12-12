@@ -18,7 +18,7 @@ def test_new_keys_go_to_the_less_busy_worker(start_runner):
     async def scenario():
         held = []
         for _ in range(6):  # шесть клиентов в одной комнате: один воркер занят, второй пуст
-            ws = await websockets.connect(f"ws://127.0.0.1:{r.port}/ws/busyroom")
+            ws = await websockets.connect(f"ws://127.0.0.1:{r.port}/wr/busyroom")
             busy = await asyncio.wait_for(ws.recv(), 3)
             held.append(ws)
         await asyncio.sleep(2.5)  # воркеры сообщают о своей занятости раз в секунду

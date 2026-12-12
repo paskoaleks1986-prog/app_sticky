@@ -12,7 +12,7 @@ async def new_key() -> dict:
     return {"key": sticky_uuid(), "asked": current_worker().label}
 
 
-@app.websocket("/ws/{room}")
+@app.websocket("/wr/{room}")
 async def hold(sock: WebSocket, room: str) -> None:
     await sock.accept()
     await sock.send_text(current_worker().label)

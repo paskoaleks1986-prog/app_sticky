@@ -30,7 +30,7 @@ class _Formatter(logging.Formatter):
         return line
 
 
-class _Handler(logging.StreamHandler):
+class _Handler(logging.StreamHandler):  # type: ignore[type-arg]
     """Отдельный класс нужен только затем, чтобы узнавать свой обработчик и не добавлять второй."""
 
 

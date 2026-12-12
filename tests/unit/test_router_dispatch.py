@@ -104,7 +104,7 @@ def worker_of(answer: bytes) -> str:
 def test_same_key_goes_to_same_worker():
     async def scenario(port, fakes, router):
         for key in ("aaa", "bbb", "room-7"):
-            seen = {worker_of(await ask(port, request(f"/ws/{key}"))) for _ in range(8)}
+            seen = {worker_of(await ask(port, request(f"/wr/{key}"))) for _ in range(8)}
             assert seen == {pick_worker(key, list(fakes))}
 
     with_router(scenario)
@@ -114,7 +114,7 @@ def test_worker_receives_request_untouched():
     """Роутер только подсматривает: воркер получает запрос целиком, до последнего байта."""
 
     async def scenario(port, fakes, router):
-        raw = request("/ws/aaa")
+        raw = request("/wr/aaa")
         answer = await ask(port, raw)
         assert answer.endswith(f"|{len(raw)}".encode())
 
@@ -138,7 +138,7 @@ def test_garbage_gets_400():
 
 def test_no_workers_gets_503():
     async def scenario(port, fakes, router):
-        assert (await ask(port, request("/ws/aaa"))).startswith(b"HTTP/1.1 503")
+        assert (await ask(port, request("/wr/aaa"))).startswith(b"HTTP/1.1 503")
 
     with_router(scenario, workers=())
 
@@ -147,7 +147,7 @@ def test_silent_client_is_dropped():
     """Клиент прислал половину строки и замолчал: роутер закрывает соединение по таймауту."""
 
     async def scenario(port, fakes, router):
-        assert await ask(port, b"GET /ws/a", timeout=2.0) == b""
+        assert await ask(port, b"GET /wr/a", timeout=2.0) == b""
 
     with_router(scenario, peek_timeout=0.3)
 
@@ -156,10 +156,10 @@ def test_dead_workers_keys_move_to_survivors():
     async def scenario(port, fakes, router):
         labels = list(fakes)
         key = next(k for k in (f"k{i}" for i in range(100)) if pick_worker(k, labels) == "W1")
-        assert worker_of(await ask(port, request(f"/ws/{key}"))) == "W1"
+        assert worker_of(await ask(port, request(f"/wr/{key}"))) == "W1"
         await fakes["W1"].die()
         survivors = [x for x in labels if x != "W1"]
-        seen = {worker_of(await ask(port, request(f"/ws/{key}"))) for _ in range(5)}
+        seen = {worker_of(await ask(port, request(f"/wr/{key}"))) for _ in range(5)}
         assert seen == {pick_worker(key, survivors)}
 
     with_router(scenario)
@@ -201,7 +201,7 @@ def test_burst_over_the_limit_is_served_not_dropped():
     """Соединений больше лимита «в работе»: лишние ждут своей очереди, а не закрываются."""
 
     async def scenario(port, fakes, router):
-        answers = await asyncio.gather(*(ask(port, request(f"/ws/k{i}"), timeout=5) for i in range(40)))
+        answers = await asyncio.gather(*(ask(port, request(f"/wr/k{i}"), timeout=5) for i in range(40)))
         assert all(ok(a) for a in answers)
 
     with_router(scenario, max_pending=3)
@@ -213,7 +213,7 @@ def test_busy_worker_is_waited_for():
     async def scenario(port, fakes, router):
         shrink_buffer(router, "W0")
         fakes["W0"].paused = True
-        asking = asyncio.gather(*(ask(port, request(f"/ws/k{i}"), timeout=5) for i in range(40)))
+        asking = asyncio.gather(*(ask(port, request(f"/wr/k{i}"), timeout=5) for i in range(40)))
         await asyncio.sleep(0.3)
         fakes["W0"].paused = False
         assert all(ok(a) for a in await asking)
@@ -229,10 +229,10 @@ def test_stuck_worker_gets_503_after_timeout_and_one_warning():
         fakes["W0"].paused = True
         with record_log() as log:
             answers = await asyncio.gather(
-                *(ask(port, request(f"/ws/k{i}"), timeout=1) for i in range(40)), return_exceptions=True
+                *(ask(port, request(f"/wr/k{i}"), timeout=1) for i in range(40)), return_exceptions=True
             )
         refused = [a for a in answers if isinstance(a, bytes) and a.startswith(b"HTTP/1.1 503")]
-        waiting = [a for a in answers if isinstance(a, TimeoutError)]  # успели попасть в буфер и ждут воркер
+        waiting = [a for a in answers if isinstance(a, asyncio.TimeoutError)]  # успели попасть в буфер и ждут воркер
         assert refused
         assert len(refused) + len(waiting) == len(answers)
         warnings = [line for line in log.lines if line.startswith("WARNING") and "не успевает" in line]
@@ -244,8 +244,18 @@ def test_stuck_worker_gets_503_after_timeout_and_one_warning():
 def test_limit_is_reported_once():
     async def scenario(port, fakes, router):
         with record_log() as log:
-            await asyncio.gather(*(ask(port, request(f"/ws/k{i}"), timeout=5) for i in range(40)))
+            await asyncio.gather(*(ask(port, request(f"/wr/k{i}"), timeout=5) for i in range(40)))
         warnings = [line for line in log.lines if line.startswith("WARNING") and "лимит" in line]
         assert len(warnings) == 1
 
     with_router(scenario, max_pending=3)
+
+
+def test_router_uses_the_prefix_it_was_given():
+    async def scenario(port, fakes, router):
+        seen = {worker_of(await ask(port, request("/rooms/aaa"))) for _ in range(8)}
+        assert seen == {pick_worker("aaa", list(fakes))}  # ключ найден под своим префиксом
+        seen = {worker_of(await ask(port, request("/wr/aaa"))) for _ in range(9)}
+        assert seen == set(fakes)  # а префикс по умолчанию теперь не ключ: запросы идут по кругу
+
+    with_router(scenario, prefix="/rooms/")

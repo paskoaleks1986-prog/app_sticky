@@ -12,9 +12,7 @@ TICKS_PER_SECOND = os.sysconf("SC_CLK_TCK")  # в этих «тиках» ядр
 PAGE_SIZE = os.sysconf("SC_PAGE_SIZE")  # в «страницах» ядро считает память
 
 
-def parse_stat(
-    text: str, ticks_per_second: int = TICKS_PER_SECOND, page_size: int = PAGE_SIZE
-) -> tuple[float, int]:
+def parse_stat(text: str, ticks_per_second: int = TICKS_PER_SECOND, page_size: int = PAGE_SIZE) -> tuple[float, int]:
     """Из строки /proc/<pid>/stat: (секунд процессора потрачено с запуска, байт памяти занято)."""
     # Второе поле — имя процесса в скобках, в нём могут быть пробелы. Режем по последней скобке.
     fields = text.rsplit(")", 1)[1].split()

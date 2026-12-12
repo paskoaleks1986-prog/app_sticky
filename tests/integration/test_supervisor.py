@@ -39,12 +39,12 @@ def test_keys_return_to_restarted_worker(start_runner):
     r = start_runner(workers=3)
     r.wait_for("на связи 3/3")
     key = key_of("W1")
-    before = r.get(f"/ws/{key}")
+    before = r.get(f"/wr/{key}")
     assert before["worker"] == "W1"
 
     _, new_pid = kill_and_wait_for_return(r, "W1")
 
-    after = [r.get(f"/ws/{key}") for _ in range(5)]
+    after = [r.get(f"/wr/{key}") for _ in range(5)]
     assert {a["worker"] for a in after} == {"W1"}  # ключ вернулся к своему воркеру
     assert {a["pid"] for a in after} == {new_pid}  # но это уже новый процесс
     assert [a["hits_for_key"] for a in after] == [1, 2, 3, 4, 5]  # с чистой памятью
@@ -65,7 +65,7 @@ def test_restart_does_not_disturb_other_workers(start_runner):
     room = key_of("W0")
 
     async def scenario():
-        url = f"ws://127.0.0.1:{r.port}/ws/{room}"
+        url = f"ws://127.0.0.1:{r.port}/wr/{room}"
         red = await websockets.connect(f"{url}?name=red")
         blue = await websockets.connect(f"{url}?name=blue")
         assert json.loads(await red.recv())["worker"] == "W0"

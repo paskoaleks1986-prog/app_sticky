@@ -29,7 +29,7 @@ def test_every_library_line_has_a_level(start_runner):
     """В библиотеке не осталось print: каждая её строка начинается с уровня."""
     r = start_runner(workers=2, log_level="debug")
     r.wait_for("на связи 2/2")
-    r.get("/ws/aaa")
+    r.get("/wr/aaa")
     r.stop()
     ours = [line for line in r.lines if re.search(r"\[(runner|router|worker)\]", line)]
     assert len(ours) >= 6
@@ -40,7 +40,7 @@ def test_warning_level_is_quiet_until_something_goes_wrong(start_runner):
     r = start_runner(workers=2, log_level="warning")
     answer = wait_until_serving(r)
     for _ in range(5):
-        r.get("/ws/aaa")
+        r.get("/wr/aaa")
     # При нормальной работе библиотека и Uvicorn молчат (свои print приложение пишет само).
     assert not [line for line in r.lines if re.match(r"^[A-Z]+:\s", line)]
 
@@ -54,7 +54,7 @@ def test_warning_level_is_quiet_until_something_goes_wrong(start_runner):
 def test_debug_level_shows_routing_decisions(start_runner):
     r = start_runner(workers=2, log_level="debug")
     r.wait_for("на связи 2/2")
-    worker = r.get("/ws/aaa")["worker"]
+    worker = r.get("/wr/aaa")["worker"]
     line = r.wait_for("ключ aaa")
     assert line == f"DEBUG:    [router] ключ aaa -> {worker}"
 

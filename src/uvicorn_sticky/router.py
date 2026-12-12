@@ -12,11 +12,12 @@ import os
 import socket
 import struct
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Coroutine
+from typing import Any
 
 from .balancing import pick_worker
 from .config import LABEL_RE
-from .key import extract_key, is_request_line
+from .key import DEFAULT_PREFIX, extract_key, is_request_line, key_pattern
 from .logs import get_logger
 
 MAX_PEEK = 2048  # больше первой строки запроса читать незачем
@@ -35,7 +36,7 @@ def peer_uid(sock: socket.socket) -> int | None:
     if not hasattr(socket, "SO_PEERCRED"):
         return None
     _pid, uid, _gid = struct.unpack("3i", sock.getsockopt(socket.SOL_SOCKET, socket.SO_PEERCRED, 12))
-    return uid
+    return int(uid)
 
 
 def reply(conn: socket.socket, status: str) -> None:
@@ -52,17 +53,19 @@ class Router:
         peek_timeout: float = PEEK_TIMEOUT,
         max_pending: int = MAX_PENDING,
         handover_timeout: float = HANDOVER_TIMEOUT,
+        prefix: str = DEFAULT_PREFIX,
     ) -> None:
         self.control_path = control_path
         self.on_change = on_change  # вызывается при появлении и пропаже воркера
         self.peek_timeout = peek_timeout
         self.workers: dict[str, socket.socket] = {}  # label -> control socket
         self.handover_timeout = handover_timeout
+        self._key_pattern = key_pattern(prefix)  # где в пути искать ключ
         self._slots = asyncio.Semaphore(max_pending)  # места для соединений «в работе»
         self._warned: dict[str, float] = {}
         self.ready = asyncio.Event()  # служебный сокет открыт, воркеры могут подключаться
         self._round_robin = 0
-        self._tasks: set[asyncio.Task] = set()
+        self._tasks: set[asyncio.Task[None]] = set()
 
     def labels(self) -> list[str]:
         return sorted(self.workers)
@@ -78,7 +81,7 @@ class Router:
             self._warned[text] = now
             logger.warning(text)
 
-    def _spawn(self, coro) -> None:
+    def _spawn(self, coro: Coroutine[Any, Any, None]) -> None:
         task = asyncio.create_task(coro)
         self._tasks.add(task)  # иначе сборщик мусора может удалить задачу
         task.add_done_callback(self._tasks.discard)
@@ -134,7 +137,7 @@ class Router:
         except asyncio.CancelledError:
             shutting_down = True  # роутер останавливается: это не смерть воркера
             raise
-        except (TimeoutError, OSError) as e:
+        except (asyncio.TimeoutError, OSError) as e:
             logger.warning("ошибка служебного канала воркера: %r", e)
         finally:
             if label is not None and self.workers.get(label) is ctl:
@@ -180,7 +183,7 @@ class Router:
         try:
             try:
                 head = await asyncio.wait_for(peek_request_line(conn), self.peek_timeout)
-            except TimeoutError:
+            except asyncio.TimeoutError:
                 return  # медленный клиент: молча закрываем
             if not is_request_line(head):
                 reply(conn, "400 Bad Request")
@@ -188,7 +191,7 @@ class Router:
             if not self.workers:
                 reply(conn, "503 Service Unavailable")
                 return
-            key = extract_key(head)
+            key = extract_key(head, self._key_pattern)
             label = self.choose(key)
             logger.debug("ключ %s -> %s", key if key is not None else "(нет)", label)
             try:
@@ -253,8 +256,14 @@ async def peek_request_line(conn: socket.socket) -> bytes:
 
 
 async def wait_readable(loop: asyncio.AbstractEventLoop, sock: socket.socket) -> None:
-    fut = loop.create_future()
-    loop.add_reader(sock.fileno(), lambda: fut.done() or fut.set_result(None))
+
+    fut: asyncio.Future[None] = loop.create_future()
+
+    def wake() -> None:
+        if not fut.done():
+            fut.set_result(None)
+
+    loop.add_reader(sock.fileno(), wake)
     try:
         await fut
     finally:

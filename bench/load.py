@@ -64,8 +64,8 @@ async def _room(plan: Plan, res: Result, gate: asyncio.Semaphore, ready: list[in
     try:
         async with gate:
             started = time.perf_counter()
-            red = await websockets.connect(f"{plan.url}/ws/{room}", open_timeout=CONNECT_TIMEOUT)
-            blue = await websockets.connect(f"{plan.url}/ws/{room}", open_timeout=CONNECT_TIMEOUT)
+            red = await websockets.connect(f"{plan.url}/wr/{room}", open_timeout=CONNECT_TIMEOUT)
+            blue = await websockets.connect(f"{plan.url}/wr/{room}", open_timeout=CONNECT_TIMEOUT)
             await asyncio.wait_for(asyncio.gather(red.recv(), blue.recv()), CONNECT_TIMEOUT)  # оба "ready"
             res.connect_ms.append((time.perf_counter() - started) * 1000)
         res.rooms_ok += 1

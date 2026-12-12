@@ -16,10 +16,10 @@ from dataclasses import dataclass, field
 from multiprocessing.process import BaseProcess
 
 from .config import StickyConfig
+from .load import Meter, read_usage
 from .logs import get_logger, setup_logging
 from .router import Router
 from .worker import worker_main
-from .load import Meter, read_usage
 
 logger = get_logger("runner")
 
@@ -28,6 +28,7 @@ STARTUP_TIMEOUT = 60.0  # сколько ждём, пока все воркер�
 MAX_RESTARTS = 5  # столько перезапусков одного воркера допускаем...
 RESTART_WINDOW = 60.0  # ...за это число секунд; больше — считаем, что он падает по кругу
 LOAD_EVERY = 1.0  # как часто смотрим загрузку воркеров, секунд
+
 
 @dataclass
 class Slot:
@@ -129,6 +130,7 @@ async def _supervise(config: StickyConfig) -> int:
             "воркер %s завершился (%s), перезапускаю (%s/%s)", slot.label, ended, len(slot.restarts), MAX_RESTARTS
         )
         slot.proc = spawn(slot.index)
+
     def watch_load() -> None:
         """Замерить загрузку каждого живого воркера. Только наблюдение: на маршрутизацию не влияет."""
         seen = []
@@ -151,7 +153,8 @@ async def _supervise(config: StickyConfig) -> int:
                 )
         if seen:
             logger.debug("загрузка: %s", ", ".join(seen))
-    router = Router(control_path=control_path, on_change=on_change)
+
+    router = Router(control_path=control_path, on_change=on_change, prefix=config.prefix)
     tasks = [asyncio.create_task(router.serve_control())]
     code = 0
     try:
@@ -160,7 +163,6 @@ async def _supervise(config: StickyConfig) -> int:
         for index in range(config.workers):
             meter = Meter(config.cpu_limit, config.cpu_limit_seconds) if config.cpu_limit is not None else None
             slots.append(Slot(index=index, label=config.label_for(index), proc=spawn(index), meter=meter))
-
 
         serving = False
         started = loop.time()

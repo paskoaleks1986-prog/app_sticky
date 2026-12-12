@@ -52,7 +52,7 @@ async def lifespan(_: FastAPI) -> AsyncIterator[None]:
 app = FastAPI(lifespan=lifespan)
 
 
-@app.websocket("/ws/{room}")
+@app.websocket("/wr/{room}")
 async def ws(sock: WebSocket, room: str) -> None:
     await sock.accept()
     cid = uuid.uuid4().hex

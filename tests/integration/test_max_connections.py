@@ -8,11 +8,11 @@ import pytest
 import websockets
 from websockets.exceptions import InvalidStatus
 
-APP = "examples.fastapi_ex.main:app"
+APP = "tests.apps.demo:app"
 
 
 async def join(port: int, name: str):
-    ws = await websockets.connect(f"ws://127.0.0.1:{port}/ws/room?name={name}", open_timeout=3)
+    ws = await websockets.connect(f"ws://127.0.0.1:{port}/wr/room?name={name}", open_timeout=3)
     await asyncio.wait_for(ws.recv(), 3)  # приветствие: соединение дошло до приложения
     return ws
 

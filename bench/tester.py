@@ -18,8 +18,8 @@ async def play(base: str, sem: asyncio.Semaphore) -> dict:
     gid = str(uuid.uuid4())
     async with (
         sem,
-        websockets.connect(f"{base}/ws/{gid}?name=red") as red,
-        websockets.connect(f"{base}/ws/{gid}?name=blue") as blue,
+        websockets.connect(f"{base}/{gid}?name=red") as red,
+        websockets.connect(f"{base}/{gid}?name=blue") as blue,
     ):
         w_red = json.loads(await red.recv())["worker"]
         w_blue = json.loads(await blue.recv())["worker"]
@@ -54,7 +54,7 @@ async def stage(base: str, games: int, concurrency: int, show: int) -> None:
 
 async def main() -> None:
     p = argparse.ArgumentParser()
-    p.add_argument("--url", default="ws://127.0.0.1:8000")
+    p.add_argument("--url", default="ws://127.0.0.1:8000/example_wr")
     p.add_argument("--stages", default="10,50,200", help="число игр на каждом этапе")
     p.add_argument("--concurrency", type=int, default=50)
     p.add_argument("--show", type=int, default=6, help="сколько игр печатать построчно")

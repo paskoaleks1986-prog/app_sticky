@@ -44,7 +44,7 @@ def wait_until_up(proc: subprocess.Popen, port: int, path: str) -> dict:
             proc.kill()
             raise AssertionError(
                 f"сервер поднялся, но на {path} ответил {e.code}. "
-                f"Проверь, что запущено приложение с маршрутом /ws/{{key}}"
+                f"Проверь, что запущено приложение с маршрутом /wr/{{key}}"
             ) from None
         except OSError:  # порт ещё не открыт
             time.sleep(0.1)
@@ -54,10 +54,10 @@ def wait_until_up(proc: subprocess.Popen, port: int, path: str) -> dict:
 
 def test_runner_serves_example_app():
     port = free_port()
-    proc = start("examples.fastapi_ex.main:app", port)
+    proc = start("tests.apps.demo:app", port)
     try:
-        first = wait_until_up(proc, port, "/ws/aaa")
-        second = get(port, "/ws/aaa")
+        first = wait_until_up(proc, port, "/wr/aaa")
+        second = get(port, "/wr/aaa")
         assert first["worker"] == second["worker"]  # процесс один
         assert (first["hits_in_this_worker"], second["hits_in_this_worker"]) == (1, 2)
     finally:
@@ -69,7 +69,7 @@ def test_runner_serves_example_app():
 
 
 def test_runner_fails_when_app_cannot_be_imported():
-    proc = start("examples.fastapi_ex.nope:app", free_port())
+    proc = start("tests.apps.nope:app", free_port())
     out, _ = proc.communicate(timeout=20)
     assert proc.returncode != 0
     assert "Could not import module" in out

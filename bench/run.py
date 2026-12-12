@@ -135,7 +135,7 @@ def split_cores(args: argparse.Namespace) -> tuple[set[int] | None, list[int | N
 
 async def _probe(url: str) -> bool:
     try:
-        async with websockets.connect(f"{url}/ws/probe", open_timeout=1) as sock:
+        async with websockets.connect(f"{url}/wr/probe", open_timeout=1) as sock:
             await asyncio.wait_for(sock.recv(), 1)
     except Exception:
         return False
